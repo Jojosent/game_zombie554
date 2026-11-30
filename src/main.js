@@ -4,6 +4,7 @@ import { buildCampus, makeItem, stockCampus } from './campus.js';
 import { createZombie, animateZombie } from './actors.js';
 import { makeLoadout, poseWeapon } from './armory.js';
 import { createShotEffects, fireStyles } from './shot-effects.js';
+import { createPhoneMode } from './phone.js';
 import { createNavigation } from './navigation.js';
 import { heroes, weapons, waves, targets, newRun, heal, takeRound, finishReload } from './rules.js';
 import { sounds } from './sound.js';
@@ -22,7 +23,7 @@ const rig = new T.Group();
 scene.add(rig);
 const camera = new T.PerspectiveCamera(68, innerWidth / innerHeight, 0.055, 110);
 rig.add(camera);
-const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new T.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -77,6 +78,7 @@ let run, items = [], zombies = [], physics, playerBody, playerCollider, controll
 let yaw = 0, pitch = 0, vertical = 0, grounded = true, triggerHeld = false;
 let lightOn = true, recoil = 0, recoilSide = 0, flashTime = 0, hurtTime = 0, stepTime = 0, toastTime = 0;
 let xrSession = null, xrPending = false;
+let phoneMode;
 const hands = [];
 
 async function preparePhysics() {
@@ -581,6 +583,17 @@ async function enterVR() {
 }
 
 $('start-button').onclick = () => { if (physics && !xrPending) start(); };
+$('phone-button').onclick = () => {
+  if (xrPending || xrSession) return;
+  phoneMode ??= createPhoneMode(renderer, () => {
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4));
+    setPhase('menu');
+    $('phone-button').focus();
+  });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.15));
+  setPhase('phone');
+  phoneMode.open(heroes[selectedHero].hp);
+};
 $('vr-button').onclick = enterVR;
 $('resume-button').onclick = () => { setPhase('play'); requestMouse(); };
 $('restart-button').onclick = () => start();
@@ -620,11 +633,13 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  phoneMode?.resize();
 });
 
 let menuTime = 0;
 function frame() {
   const dt = Math.max(0.001, Math.min(clock.getDelta(), 0.04));
+  if (phase === 'phone' && phoneMode?.render(dt)) return;
   if (phase === 'menu') {
     menuTime += dt;
     rig.position.set(0, 0, 7.8);

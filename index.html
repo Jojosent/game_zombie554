@@ -2,13 +2,13 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0b131b" />
     <link rel="icon" href="data:," />
     <title>Zombie Survival VR — AIU</title>
   </head>
   <body data-phase="menu">
-    <div id="viewport"></div>
+    <div id="viewport"><video id="phone-video" aria-hidden="true" autoplay muted playsinline hidden></video></div>
     <main id="menu" class="menu">
       <section class="setup" aria-label="Настройка игры">
         <header class="site-id"><span class="seal">AIU</span><span>ASTANA INTERNATIONAL<br />UNIVERSITY</span></header>
@@ -33,12 +33,68 @@
         <div class="start-row">
           <button type="button" id="start-button" class="primary" disabled>Начать игру <span aria-hidden="true">↗</span></button>
           <button type="button" id="vr-button" class="outlined" disabled title="Требуется совместимая гарнитура WebXR">Войти в VR</button>
+          <button type="button" id="phone-button" class="outlined">Мобильные режимы <span>AR</span></button>
         </div>
         <p class="controls">WASD · движение <span>•</span> E · взаимодействие <span>•</span> F · фонарь</p>
         <p id="menu-status" role="status">Загрузка кампуса…</p>
       </section>
       <div class="location" aria-hidden="true"><span class="location-dot"></span><div><strong>ГЛАВНЫЙ КОРПУС AIU</strong><small>АСТАНА, КАЗАХСТАН</small></div></div>
     </main>
+
+    <div id="phone" hidden>
+      <section id="phone-setup" class="phone-card" aria-labelledby="phone-heading">
+        <button type="button" class="phone-back" data-phone-close>← Главная</button>
+        <p class="micro">AIU · МОБИЛЬНЫЕ ОПЕРАЦИИ</p>
+        <h2 id="phone-heading">Зомби рядом</h2>
+        <p class="phone-lede">Защитите свою позицию в комнате с камерой или на виртуальном полигоне.</p>
+        <div class="phone-choices" aria-label="Выбор операции">
+          <button type="button" data-phone-mode="patrol" aria-pressed="true"><span>01</span><b>Патруль</b><small>Три волны</small></button>
+          <button type="button" data-phone-mode="countdown" aria-pressed="false"><span>02</span><b>Последние 45 секунд</b><small>Бой на время</small></button>
+          <button type="button" data-phone-mode="boss" aria-pressed="false"><span>03</span><b>Охота на Альфу</b><small>Босс и охрана</small></button>
+        </div>
+        <div class="phone-start">
+          <button type="button" class="primary" id="phone-start-camera">Играть с камерой <span aria-hidden="true">↗</span></button>
+          <button type="button" class="outlined" id="phone-start-range">Полигон без камеры</button>
+        </div>
+        <p class="phone-help">Коснитесь зомби, чтобы выстрелить. Перетаскивайте экран или включите наведение движением телефона.</p>
+        <p class="phone-help">Играйте стоя на месте. Видео остаётся на устройстве.</p>
+      </section>
+
+      <section id="phone-play" tabindex="-1" aria-label="Мобильный бой" hidden>
+        <div id="phone-touch" aria-hidden="true"></div>
+        <div id="phone-hurt"></div>
+        <div class="phone-top">
+          <div class="phone-objective"><span id="phone-statusline" class="micro"></span><strong id="phone-objective"></strong></div>
+          <button type="button" class="phone-button" id="phone-pause" aria-label="Пауза">Ⅱ</button>
+        </div>
+        <div class="phone-indicators">
+          <span id="phone-view-status">Полигон</span><span id="phone-kills">0 поражено</span>
+        </div>
+        <div id="phone-aim" aria-hidden="true"><i></i></div>
+        <div id="phone-threat" hidden></div>
+        <div id="phone-notice" role="status" hidden></div>
+        <div class="phone-bottom">
+          <div class="phone-health"><span>ЗДОРОВЬЕ</span><strong id="phone-hp"></strong><div><i id="phone-hp-fill"></i></div></div>
+          <button type="button" class="phone-button" id="phone-heal">Аптечка <span id="phone-kits"></span></button>
+          <button type="button" class="phone-button" id="phone-reload">Зарядить <strong id="phone-ammo"></strong></button>
+          <button type="button" id="phone-fire">Огонь</button>
+        </div>
+      </section>
+
+      <section id="phone-options" class="phone-card phone-dialog" aria-labelledby="phone-options-title" hidden>
+        <p class="micro">AIU · МОБИЛЬНАЯ ОПЕРАЦИЯ</p>
+        <h2 id="phone-options-title">Пауза</h2>
+        <p id="phone-options-copy" class="phone-lede"></p>
+        <div class="phone-dialog-actions">
+          <button type="button" class="primary" id="phone-continue">Продолжить</button>
+          <button type="button" class="outlined" id="phone-camera-toggle">Включить камеру</button>
+          <button type="button" class="outlined" id="phone-gyro" aria-pressed="false">Наведение движением</button>
+          <button type="button" class="outlined" id="phone-recenter">Сбросить прицел</button>
+          <button type="button" class="outlined" id="phone-select">К выбору операции</button>
+        </div>
+        <p id="phone-options-status" class="phone-help" role="status"></p>
+      </section>
+    </div>
 
     <div id="hud" hidden>
       <div id="damage"></div>

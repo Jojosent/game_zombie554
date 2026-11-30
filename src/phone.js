@@ -1,0 +1,504 @@
+import * as T from 'three';
+import { createZombie, animateZombie } from './actors.js';
+import { makeLoadout, poseWeapon } from './armory.js';
+import { createShotEffects, fireStyles } from './shot-effects.js';
+import { sounds } from './sound.js';
+import { createPhoneCamera } from './phone-camera.js';
+import { phoneModes, newPhoneRound, advancePhoneRound, phoneFire, phoneReload, phoneHeal, countdownSeconds } from './phone-rules.js';
+import './phone.css';
+
+const $ = id => document.getElementById(id);
+const angles = [0, -0.30, 0.29, -0.59, 0.62, 0.20, -0.21, 0.77, -0.78];
+const deg = T.MathUtils.degToRad;
+const xAxis = new T.Vector3(1, 0, 0);
+const zAxis = new T.Vector3(0, 0, 1);
+const direction = new T.Vector3(), projected = new T.Vector3(), right = new T.Vector3();
+const spin = new T.Quaternion().setFromAxisAngle(xAxis, -Math.PI / 2);
+const background = new T.Color(0x0a1723);
+
+function rangeBackdrop(scene) {
+  const range = new T.Group();
+  const mat = new T.MeshStandardMaterial({ color: 0x283b42, roughness: 0.91 });
+  const plate = new T.Mesh(new T.PlaneGeometry(110, 110), mat);
+  plate.rotation.x = -Math.PI / 2;
+  range.add(plate);
+  const grid = new T.GridHelper(108, 90, 0x4ba099, 0x334c54);
+  grid.position.y = 0.012;
+  range.add(grid);
+  const gate = new T.MeshBasicMaterial({ color: 0x76e6ca, transparent: true, opacity: 0.62, side: T.DoubleSide });
+  for (const radius of [3, 7, 11]) {
+    const circle = new T.Mesh(new T.RingGeometry(radius, radius + 0.023, 56), gate);
+    circle.rotation.x = -Math.PI / 2;
+    circle.position.y = 0.018;
+    range.add(circle);
+  }
+  const column = new T.BoxGeometry(0.19, 2.2, 0.21);
+  for (let i = 0; i < 12; i++) {
+    const theta = i * Math.PI / 6;
+    const mesh = new T.Mesh(column, mat);
+    mesh.position.set(Math.sin(theta) * 12.4, 1.1, Math.cos(theta) * 12.4);
+    const marker = new T.Mesh(new T.BoxGeometry(0.08, 0.26, 0.08), gate);
+    marker.position.y = 0.98;
+    mesh.add(marker);
+    range.add(mesh);
+  }
+  scene.add(range);
+  return range;
+}
+
+export function createPhoneMode(renderer, onClose) {
+  const ui = $('phone');
+  const setup = $('phone-setup'), play = $('phone-play'), options = $('phone-options');
+  const hitArea = $('phone-touch'), aimUI = $('phone-aim');
+  const scene = new T.Scene();
+  const camera = new T.PerspectiveCamera(63, 1, 0.055, 75);
+  camera.position.set(0, 1.57, 0);
+  scene.add(camera, new T.HemisphereLight(0xcde6f4, 0x76614a, 2.05));
+  const key = new T.DirectionalLight(0xe5fafa, 2.35);
+  key.position.set(-4, 7, 4);
+  scene.add(key);
+  const fb = rangeBackdrop(scene);
+  const fog = new T.FogExp2(0x0a1723, 0.049);
+  const actors = new T.Group();
+  scene.add(actors);
+  const fx = createShotEffects(scene);
+  const viewmodel = new T.Group();
+  camera.add(viewmodel);
+  const loadout = makeLoadout(viewmodel);
+  for (const id of ['shotgun', 'rifle']) loadout[id].model.visible = false;
+  const pistol = loadout.pistol;
+  viewmodel.scale.setScalar(0.66);
+  const aim = new T.Vector2(), ray = new T.Raycaster();
+  const muzzle = new T.Vector3();
+  const floorShadow = new T.CircleGeometry(0.52, 24);
+  const shadowMaterial = new T.MeshBasicMaterial({ color: 0x101316, transparent: true, opacity: 0.23, depthWrite: false });
+  const deviceEuler = new T.Euler(0, 0, 0, 'YXZ');
+  const viewEuler = new T.Euler(0, 0, 0, 'YXZ');
+  const devicePose = new T.Quaternion(), zeroPose = new T.Quaternion(), relative = new T.Quaternion(), roll = new T.Quaternion();
+  let mode = 'patrol', phase = 'closed', round, heroHP = 100, zombies = [];
+  let yaw = 0, pitch = 0, hitsFlash = 0, kick = 0, hurt = 0, noticeTime = 0, spawnIndex = 0;
+  let drag = null, holding = false, hasZero = false, gyro = false, gyroRequested = 0, lastScreen = null, sensorTimeout;
+
+  function resize() {
+    const ar = innerWidth / Math.max(1, innerHeight);
+    camera.aspect = ar;
+    // Keep an adequate horizontal field of view in portrait.
+    camera.fov = Math.min(98, Math.max(54, 2 * T.MathUtils.radToDeg(Math.atan(0.48 / ar))));
+    camera.updateProjectionMatrix();
+  }
+
+  function setPhase(next) {
+    phase = next;
+    const active = phase !== 'closed';
+    ui.hidden = !active;
+    setup.hidden = phase !== 'setup';
+    play.hidden = !['play', 'pause'].includes(phase);
+    options.hidden = !['pause', 'result'].includes(phase);
+    holding = false;
+    drag = null;
+    if (phase === 'play') play.focus({ preventScroll: true });
+  }
+
+  function cameraState(state) {
+    $('phone-view-status').textContent = state.active ? 'Камера · 3D' : state.pending ? 'Подключение…' : 'Полигон';
+    $('phone-camera-toggle').textContent = state.active || state.pending ? 'Выключить камеру' : 'Включить камеру';
+    if (phase === 'pause') $('phone-options-status').textContent = state.message;
+    if (phase === 'play' && state.message) showNotice(state.message, state.pending ? Infinity : 5);
+    if (!state.pending && noticeTime === Infinity) clearNotice();
+  }
+  const video = createPhoneCamera($('phone-video'), cameraState);
+
+  function showNotice(text, seconds = 2) {
+    $('phone-notice').textContent = text;
+    $('phone-notice').hidden = false;
+    noticeTime = seconds;
+  }
+  function clearNotice() {
+    noticeTime = 0;
+    $('phone-notice').hidden = true;
+  }
+
+  function screenAngle() {
+    return window.screen.orientation?.angle ?? (typeof window.orientation === 'number' ? window.orientation : 0);
+  }
+
+  function sensor(event) {
+    if (!gyro || ![event.alpha, event.beta, event.gamma].every(Number.isFinite)) return;
+    clearTimeout(sensorTimeout);
+    const currentScreen = screenAngle();
+    deviceEuler.set(deg(event.beta), deg(event.alpha), -deg(event.gamma), 'YXZ');
+    devicePose.setFromEuler(deviceEuler).multiply(spin).multiply(roll.setFromAxisAngle(zAxis, -deg(currentScreen)));
+    if (!hasZero || currentScreen !== lastScreen) {
+      zeroPose.copy(devicePose).invert();
+      hasZero = true;
+      lastScreen = currentScreen;
+      $('phone-options-status').textContent = 'Датчики активны. Можно поворачивать телефон.';
+    }
+    relative.copy(zeroPose).multiply(devicePose);
+  }
+
+  function stopGyro() {
+    gyroRequested++;
+    clearTimeout(sensorTimeout);
+    removeEventListener('deviceorientation', sensor);
+    gyro = hasZero = false;
+    relative.identity();
+    $('phone-gyro').setAttribute('aria-pressed', 'false');
+  }
+
+  async function toggleGyro() {
+    if (gyro) {
+      stopGyro();
+      $('phone-options-status').textContent = 'Наведение пальцем.';
+      return;
+    }
+    const api = window.DeviceOrientationEvent;
+    const request = ++gyroRequested;
+    try {
+      if (!api || (typeof api.requestPermission === 'function' && await api.requestPermission() !== 'granted')) throw new Error();
+      if (request !== gyroRequested || !['play', 'pause'].includes(phase)) return;
+      gyro = true;
+      hasZero = false;
+      $('phone-gyro').setAttribute('aria-pressed', 'true');
+      $('phone-options-status').textContent = 'Подержите телефон прямо для калибровки.';
+      addEventListener('deviceorientation', sensor);
+      sensorTimeout = setTimeout(() => {
+        if (!hasZero) {
+          stopGyro();
+          $('phone-options-status').textContent = 'Датчики не передают данные. Наводитесь пальцем.';
+          if (phase === 'play') showNotice('Наводитесь пальцем');
+        }
+      }, 2400);
+    } catch {
+      if (request === gyroRequested) $('phone-options-status').textContent = 'Датчики недоступны. Наводитесь пальцем.';
+    }
+  }
+
+  function resetAim() {
+    yaw = pitch = 0;
+    relative.identity();
+    hasZero = false;
+    poseCamera();
+  }
+
+  function poseCamera() {
+    camera.quaternion.setFromEuler(viewEuler.set(pitch, yaw, 0, 'YXZ'));
+    if (gyro && hasZero) camera.quaternion.multiply(relative);
+    camera.updateMatrixWorld(true);
+  }
+
+  function removeZombie(zombie) {
+    actors.remove(zombie.group, zombie.shadow);
+    zombie.skin.dispose();
+    zombie.jacket.dispose();
+  }
+
+  function clearRound() {
+    zombies.forEach(removeZombie);
+    zombies = [];
+    fx.clear();
+    round = null;
+  }
+
+  function choose() {
+    setPhase('setup');
+    video.stop();
+    stopGyro();
+    clearRound();
+  }
+
+  function close() {
+    setPhase('closed');
+    video.stop();
+    stopGyro();
+    clearRound();
+    onClose();
+  }
+
+  function begin(withCamera = false) {
+    clearRound();
+    resetAim();
+    clearNotice();
+    spawnIndex = 0;
+    hurt = hitsFlash = kick = 0;
+    round = newPhoneRound(mode, heroHP);
+    $('phone-hurt').style.opacity = '0';
+    $('phone-threat').hidden = true;
+    aimUI.classList.remove('hit');
+    setPhase('play');
+    setBackdrop();
+    drawHUD(0);
+    if (withCamera) void video.start();
+    else showNotice('Коснитесь зомби или нажмите «Огонь»', 3);
+  }
+
+  function spawn({ type, alpha }) {
+    const step = spawnIndex++;
+    const angle = angles[step % angles.length] * (step < 3 ? 0.85 : 1.15);
+    const distance = (alpha ? 10.3 : 7.1) + (step % 3) * 1.18;
+    const zombie = createZombie(actors, type, Math.sin(angle) * distance, -Math.cos(angle) * distance);
+    zombie.group.rotation.y = -angle;
+    zombie.hp = alpha ? 8 : type === 'tank' ? 5 : type === 'fast' ? 1 : 2;
+    zombie.maxHP = zombie.hp;
+    zombie.alpha = alpha;
+    if (alpha) zombie.group.scale.multiplyScalar(1.10);
+    const shadow = new T.Mesh(floorShadow, shadowMaterial);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.scale.setScalar(alpha ? 1.5 : 1);
+    actors.add(shadow);
+    zombie.shadow = shadow;
+    zombies.push(zombie);
+  }
+
+  function shoot(x = 0, y = 0) {
+    if (phase !== 'play' || video.state.pending) return;
+    if (!phoneFire(round)) {
+      if (!round.ammo) reload();
+      return;
+    }
+    kick = 0.13;
+    sounds.pistol.play();
+    poseCamera();
+    ray.far = 25;
+    ray.setFromCamera(aim.set(x, y), camera);
+    actors.updateMatrixWorld(true);
+    const hit = ray.intersectObjects(zombies.filter(z => !z.dead).map(z => z.group), true)[0];
+    pistol.muzzle.getWorldPosition(muzzle);
+    fx.shoot(muzzle, ray.ray, hit, 22, fireStyles.pistol, Boolean(hit));
+    if (hit) {
+      let mesh = hit.object;
+      while (!mesh.userData.zombie && mesh.parent) mesh = mesh.parent;
+      const z = mesh.userData.zombie;
+      if (!z || z.dead) return;
+      round.hits++;
+      z.hit = 0.16;
+      hitsFlash = 0.24;
+      if (--z.hp <= 0) {
+        z.dead = 0.001;
+        round.kills++;
+        if (z.alpha) showNotice('Альфа повержен');
+      }
+    }
+  }
+
+  function reload() {
+    if (phase === 'play' && phoneReload(round)) sounds.reload.play();
+  }
+
+  function moveZombies(dt) {
+    for (const z of zombies) {
+      const p = z.group.position;
+      if (z.dead) {
+        animateZombie(z, dt, 0);
+        z.shadow.visible = false;
+        continue;
+      }
+      const distance = Math.hypot(p.x, p.z);
+      const speed = z.alpha ? 0.93 : z.type === 'fast' ? 1.65 : z.type === 'tank' ? 0.96 : 1.1;
+      let pace = 0;
+      z.group.rotation.y = Math.atan2(-p.x, -p.z);
+      z.attack = Math.max(0, z.attack - dt);
+      if (z.windup > 0) {
+        z.windup = Math.max(0, z.windup - dt);
+        if (!z.windup) {
+          hurt = 0.46;
+          round.health = Math.max(0, round.health - (z.alpha ? 22 : z.type === 'tank' ? 16 : 9));
+          if (!sounds.damage.playing()) sounds.damage.play();
+        }
+      } else if (distance > 1.57) {
+        p.multiplyScalar(1 - Math.min(distance - 1.56, speed * dt) / distance);
+        pace = speed;
+      } else if (!z.attack) {
+        z.attack = z.alpha ? 1.55 : 1.25;
+        z.windup = z.type === 'fast' ? 0.26 : 0.43;
+        if (!sounds.zombie.playing()) sounds.zombie.play();
+      }
+      z.shadow.position.set(p.x, 0.021, p.z);
+      animateZombie(z, dt, pace);
+    }
+    zombies = zombies.filter(z => {
+      if (z.dead <= 1.41) return true;
+      removeZombie(z);
+      return false;
+    });
+  }
+
+  function drawHUD(enemyCount) {
+    const time = Math.max(0, Math.ceil(countdownSeconds - round.elapsed));
+    $('phone-statusline').textContent = phoneModes[round.mode].name;
+    const alpha = zombies.find(z => z.alpha && !z.dead);
+    $('phone-objective').textContent = round.mode === 'countdown' ? `До эвакуации 00:${String(time).padStart(2, '0')}`
+      : round.mode === 'boss' ? (alpha ? `Альфа · ${alpha.hp} / ${alpha.maxHP}` : phoneModes.boss.goal)
+        : `Волна ${round.wave}/3 · ${enemyCount + round.pending.length} осталось`;
+    $('phone-hp').textContent = `${round.health}/${round.maxHealth}`;
+    $('phone-hp-fill').style.width = `${100 * round.health / round.maxHealth}%`;
+    $('phone-kits').textContent = round.kits;
+    $('phone-heal').disabled = !round.kits || round.health >= round.maxHealth;
+    $('phone-ammo').textContent = round.reloadAt === null ? round.ammo : '…';
+    $('phone-reload').disabled = round.reloadAt !== null;
+    $('phone-kills').textContent = `${round.kills} поражено`;
+    aimUI.classList.toggle('hit', hitsFlash > 0);
+    $('phone-hurt').style.opacity = String(hurt * 1.4);
+
+    let nearest = null;
+    for (const z of zombies) {
+      if (!z.dead && (!nearest || z.group.position.lengthSq() < nearest.group.position.lengthSq())) nearest = z;
+    }
+    $('phone-threat').hidden = true;
+    if (nearest) {
+      projected.copy(nearest.group.position).y = 1.25;
+      direction.subVectors(projected, camera.position).normalize();
+      camera.getWorldDirection(right);
+      const front = direction.dot(right) > 0;
+      projected.project(camera);
+      if (!front || Math.abs(projected.x) > 0.97 || Math.abs(projected.y) > 0.97) {
+        right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+        $('phone-threat').textContent = !front
+          ? (direction.dot(right) < 0 ? '← Угроза позади' : 'Угроза позади →')
+          : (projected.x < -0.97 ? '← Угроза слева' : projected.x > 0.97 ? 'Угроза справа →' : projected.y < 0 ? '↓ Угроза ниже' : '↑ Угроза выше');
+        $('phone-threat').hidden = false;
+      }
+    }
+  }
+
+  function openPause() {
+    if (phase !== 'play') return;
+    setPhase('pause');
+    $('phone-options-title').textContent = 'Пауза';
+    $('phone-options-copy').textContent = 'Прицеливайтесь пальцем или включите датчики телефона.';
+    $('phone-continue').textContent = 'Продолжить';
+    $('phone-camera-toggle').hidden = $('phone-gyro').hidden = $('phone-recenter').hidden = false;
+    $('phone-options-status').textContent = video.state.message;
+  }
+
+  function finish() {
+    const success = round.result === 'victory';
+    const accuracy = round.shots ? Math.round(round.hits * 100 / round.shots) : 0;
+    setPhase('result');
+    video.stop();
+    stopGyro();
+    $('phone-options-title').textContent = success ? 'Операция завершена' : 'Позиция потеряна';
+    $('phone-options-copy').textContent = `${round.kills} поражено · ${accuracy}% точность · ${Math.floor(round.elapsed)} сек`;
+    $('phone-continue').textContent = 'Повторить на полигоне';
+    $('phone-camera-toggle').hidden = $('phone-gyro').hidden = $('phone-recenter').hidden = true;
+    $('phone-options-status').textContent = '';
+  }
+
+  function setBackdrop() {
+    const cameraOn = video.state.active;
+    fb.visible = !cameraOn;
+    scene.background = cameraOn ? null : background;
+    scene.fog = cameraOn ? null : fog;
+  }
+
+  function render(dt) {
+    if (phase === 'setup') return false;
+    setBackdrop();
+    if (phase === 'play' && !video.state.pending) {
+      poseCamera();
+      moveZombies(dt);
+      const enemies = zombies.filter(z => !z.dead).length;
+      const due = advancePhoneRound(round, dt, enemies);
+      for (const next of due) spawn(next);
+      if (round.result) finish();
+      else {
+        if (holding) shoot();
+        if (noticeTime !== Infinity && noticeTime > 0 && (noticeTime -= dt) <= 0) clearNotice();
+        hitsFlash = Math.max(0, hitsFlash - dt);
+        hurt = Math.max(0, hurt - dt);
+        kick *= Math.exp(-dt * 15);
+        const progress = round.reloadAt === null ? 0 : 1 - (round.reloadAt - round.elapsed) / 1.05;
+        const reloadShift = Math.sin(progress * Math.PI);
+        viewmodel.position.set(0.15 - reloadShift * 0.07, -0.35 + reloadShift * 0.067, -0.59 + kick * 0.24);
+        viewmodel.rotation.set(kick - reloadShift * 0.25, -0.15 + reloadShift * 0.56, reloadShift * -0.37);
+        pistol.flare.visible = kick > 0.067;
+        poseWeapon(pistol, progress, kick);
+        fx.update(dt, renderer.getPixelRatio());
+        drawHUD(enemies + due.length);
+      }
+    }
+    if (phase === 'closed' || phase === 'result') return false;
+    renderer.render(scene, camera);
+    return true;
+  }
+
+  const modes = [...document.querySelectorAll('[data-phone-mode]')];
+  modes.forEach(button => button.onclick = () => {
+    mode = button.dataset.phoneMode;
+    for (const other of modes) other.setAttribute('aria-pressed', String(other === button));
+  });
+  document.querySelectorAll('[data-phone-close]').forEach(button => { button.onclick = close; });
+  $('phone-start-camera').onclick = () => begin(true);
+  $('phone-start-range').onclick = () => begin();
+  $('phone-pause').onclick = openPause;
+  $('phone-continue').onclick = () => {
+    if (phase === 'result') begin();
+    else setPhase('play');
+  };
+  $('phone-camera-toggle').onclick = () => {
+    if (video.state.pending || video.state.active) video.stop();
+    else void video.start();
+  };
+  $('phone-gyro').onclick = toggleGyro;
+  $('phone-recenter').onclick = () => { resetAim(); $('phone-options-status').textContent = 'Прицел сброшен.'; };
+  $('phone-select').onclick = choose;
+  $('phone-reload').onclick = reload;
+  $('phone-heal').onclick = () => {
+    if (phoneHeal(round)) { sounds.pickup.play(); showNotice('Здоровье восстановлено'); }
+  };
+  const fireButton = $('phone-fire');
+  fireButton.onpointerdown = e => {
+    if (e.button !== 0) return;
+    holding = true;
+    fireButton.setPointerCapture(e.pointerId);
+    shoot();
+  };
+  fireButton.onlostpointercapture = fireButton.onpointercancel = fireButton.onpointerup = () => { holding = false; };
+  fireButton.onclick = e => { if (e.detail === 0) shoot(); };
+
+  hitArea.onpointerdown = e => {
+    if (phase !== 'play' || drag || e.button !== 0) return;
+    hitArea.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, fromX: e.clientX, fromY: e.clientY, x: e.clientX, y: e.clientY, moved: false };
+  };
+  hitArea.onpointermove = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.fromX, e.clientY - drag.fromY) < 7) return;
+    drag.moved = true;
+    const scale = Math.min(Math.max(280, innerWidth), 680);
+    yaw -= (e.clientX - drag.x) * 2.25 / scale;
+    pitch = T.MathUtils.clamp(pitch + (e.clientY - drag.y) * 1.8 / scale, -1.28, 1.28);
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+  };
+  hitArea.onpointerup = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.moved) {
+      const bounds = hitArea.getBoundingClientRect();
+      shoot((e.clientX - bounds.left) / bounds.width * 2 - 1, 1 - (e.clientY - bounds.top) / bounds.height * 2);
+    }
+    drag = null;
+  };
+  hitArea.onpointercancel = hitArea.onlostpointercapture = e => {
+    if (drag?.id === e.pointerId) drag = null;
+  };
+  addEventListener('keydown', e => {
+    if (phase !== 'play' || e.target instanceof HTMLButtonElement) return;
+    if (e.code === 'Escape') openPause();
+    if (e.code === 'Space') { e.preventDefault(); shoot(); }
+    if (e.code === 'KeyR') reload();
+  });
+  function onHide() {
+    if (phase === 'closed') return;
+    const cancelOnHide = video.state.active || video.state.pending;
+    openPause();
+    if (cancelOnHide) video.stop('Камера выключена при уходе со страницы.');
+    holding = false;
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) onHide(); });
+  addEventListener('pagehide', onHide);
+  return {
+    open(maxHealth) { heroHP = maxHealth; resize(); choose(); },
+    resize, render,
+  };
+}
