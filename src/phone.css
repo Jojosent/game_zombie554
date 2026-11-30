@@ -36,6 +36,9 @@
 .phone-choices button small { color: #c3d0ce; font-size: 11px; }
 .phone-start, .phone-dialog-actions { display: grid; gap: 8px; }
 .phone-start { grid-template-columns: 1.1fr 1fr; }
+#phone-start-ar { grid-column: 1 / -1; }
+#phone:dom-overlay { background: transparent; }
+#phone-place-ar { position: absolute; left: 50%; bottom: var(--phone-bottom); transform: translateX(-50%); min-height: 48px; width: max-content; pointer-events: auto; }
 .phone-start button, .phone-dialog-actions button { min-height: 48px; }
 .phone-help { color: var(--muted); font-size: 12px; line-height: 1.36; }
 .phone-dialog { background: #071218e8; }

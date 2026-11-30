@@ -52,11 +52,12 @@
           <button type="button" data-phone-mode="boss" aria-pressed="false"><span>03</span><b>Охота на Альфу</b><small>Босс и охрана</small></button>
         </div>
         <div class="phone-start">
+          <button type="button" class="primary" id="phone-start-ar">AR с привязкой к полу</button>
           <button type="button" class="primary" id="phone-start-camera">Играть с камерой <span aria-hidden="true">↗</span></button>
           <button type="button" class="outlined" id="phone-start-range">Полигон без камеры</button>
         </div>
         <p class="phone-help">С камерой: разрешите доступ к датчикам, поверните телефон для наведения и нажмите «Огонь». Без датчиков можно целиться пальцем.</p>
-        <p class="phone-help">Играйте стоя на месте. Видео остаётся на устройстве.</p>
+        <p id="phone-ar-status" class="phone-help" role="status">В AR направьте телефон на свободный участок пола.</p>
       </section>
 
       <section id="phone-play" tabindex="-1" aria-label="Мобильный бой" hidden>
@@ -72,6 +73,7 @@
         <div id="phone-aim" aria-hidden="true"><i></i></div>
         <div id="phone-threat" hidden></div>
         <div id="phone-notice" role="status" hidden></div>
+        <button type="button" class="primary" id="phone-place-ar" hidden disabled>Поставить арену</button>
         <div class="phone-bottom">
           <div class="phone-health"><span>ЗДОРОВЬЕ</span><strong id="phone-hp"></strong><div><i id="phone-hp-fill"></i></div></div>
           <button type="button" class="phone-button" id="phone-heal">Аптечка <span id="phone-kits"></span></button>

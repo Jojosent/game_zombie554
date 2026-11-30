@@ -104,10 +104,145 @@ export function createPhoneMode(renderer, onClose) {
     if (!state.pending && noticeTime === Infinity) clearNotice();
   }
   const video = createPhoneCamera($('phone-video'), cameraState);
+  const arButton = $('phone-start-ar'), placeButton = $('phone-place-ar');
+  const phoneBottom = play.querySelector('.phone-bottom');
+  const floorPoint = new T.Vector3(), spawnCenter = new T.Vector3();
+  const floorMarker = new T.Mesh(new T.RingGeometry(0.15, 0.18, 40), new T.MeshBasicMaterial({ color: 0x76e6ca, side: T.DoubleSide }));
+  floorMarker.rotation.x = -Math.PI / 2;
+  floorMarker.visible = false;
+  scene.add(floorMarker);
+  let arSession = null, hitSource = null, arBusy = false, arReady = false;
+  let placed = false, tracking = false, spawnYaw = 0, endMessage = '';
+
+  function lockSetup(locked) {
+    arBusy = locked;
+    for (const button of setup.querySelectorAll('button')) button.disabled = locked;
+    $('phone-continue').disabled = locked && phase === 'result';
+  }
+
+  function resetAR() {
+    hitSource?.cancel();
+    hitSource = arSession = null;
+    arReady = placed = tracking = false;
+    floorMarker.visible = false;
+    actors.visible = true;
+    actors.position.y = 0;
+    camera.position.set(0, 1.57, 0);
+    resize();
+    placeButton.hidden = true;
+    phoneBottom.hidden = false;
+    aimUI.hidden = false;
+    renderer.xr.setReferenceSpaceType('local-floor');
+    lockSetup(false);
+  }
+
+  function stopAR() {
+    if (!arSession) return;
+    arReady = false;
+    lockSetup(true);
+    void arSession.end().catch(() => {});
+  }
+
+  async function startAR() {
+    if (arBusy || arSession) return;
+    const status = $('phone-ar-status');
+    lockSetup(true);
+    status.textContent = 'Подключаем AR…';
+    endMessage = 'AR завершён.';
+    try {
+      const session = await navigator.xr.requestSession('immersive-ar', {
+        requiredFeatures: ['hit-test', 'dom-overlay'],
+        domOverlay: { root: ui },
+      });
+      arSession = session;
+      renderer.xr.setReferenceSpaceType('local');
+      const attaching = renderer.xr.setSession(session);
+      session.addEventListener('end', () => {
+        resetAR();
+        if (phase === 'play' || phase === 'pause') choose();
+        status.textContent = endMessage;
+      }, { once: true });
+      await attaching;
+      if (arSession !== session) return;
+      const space = await session.requestReferenceSpace('viewer');
+      const source = await session.requestHitTestSource({ space });
+      if (arSession !== session) return;
+      hitSource = source;
+      renderer.xr.getReferenceSpace().addEventListener('reset', () => {
+        endMessage = 'Положение комнаты изменилось. Запустите AR и снова выберите пол.';
+        stopAR();
+      });
+      begin();
+      arReady = true;
+      lockSetup(false);
+      $('phone-view-status').textContent = 'AR · поиск пола';
+      $('phone-aim-status').textContent = 'Наведение телефоном';
+      phoneBottom.hidden = true;
+      aimUI.hidden = true;
+      placeButton.hidden = false;
+      placeButton.disabled = true;
+      showNotice('Медленно наведите телефон на свободный участок пола.', Infinity);
+    } catch {
+      endMessage = 'AR недоступен. Откройте игру по HTTPS в Chrome на Pixel и проверьте сервисы Google Play для AR.';
+      status.textContent = endMessage;
+      if (arSession) stopAR();
+      else lockSetup(false);
+    }
+  }
+
+  function updateAR(frame) {
+    const space = renderer.xr.getReferenceSpace();
+    const pose = frame?.getViewerPose(space);
+    tracking = Boolean(pose && !pose.emulatedPosition);
+    actors.visible = tracking;
+    floorMarker.visible = false;
+    if (!tracking) {
+      placeButton.disabled = true;
+      showNotice('Отслеживание потеряно. Медленно наведите телефон на пол.', Infinity);
+      return;
+    }
+    const view = pose.views[0];
+    camera.position.copy(view.transform.position);
+    camera.quaternion.copy(view.transform.orientation);
+    camera.projectionMatrix.fromArray(view.projectionMatrix);
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    camera.updateMatrixWorld(true);
+    if (placed) {
+      if (noticeTime === Infinity) clearNotice();
+      return;
+    }
+    for (const hit of frame.getHitTestResults(hitSource)) {
+      const surface = hit.getPose(space)?.transform.matrix;
+      // The surface's local +Y is its normal. Reject tables near the camera and vertical surfaces.
+      if (!surface || surface[5] < 0.95 || camera.position.y - surface[13] < 0.55) continue;
+      floorPoint.set(surface[12], surface[13], surface[14]);
+      floorMarker.position.copy(floorPoint).y += 0.01;
+      floorMarker.visible = true;
+      break;
+    }
+    placeButton.disabled = !floorMarker.visible;
+    showNotice(floorMarker.visible ? 'Пол найден. Поставьте арену на метку.' : 'Медленно наведите телефон на свободный участок пола.', Infinity);
+  }
+
+  placeButton.onclick = () => {
+    if (phase !== 'play' || !arReady || placed || !floorMarker.visible) return;
+    const dx = floorPoint.x - camera.position.x, dz = floorPoint.z - camera.position.z;
+    spawnYaw = Math.atan2(dx, -dz);
+    spawnCenter.copy(floorPoint);
+    actors.position.y = floorPoint.y;
+    placed = true;
+    floorMarker.visible = false;
+    placeButton.hidden = true;
+    phoneBottom.hidden = false;
+    aimUI.hidden = false;
+    $('phone-view-status').textContent = 'AR · пол закреплён';
+    showNotice('Направляйте телефон на зомби. Держите свободное пространство вокруг.', 4);
+  };
 
   function showNotice(text, seconds = 2) {
-    $('phone-notice').textContent = text;
-    $('phone-notice').hidden = false;
+    const notice = $('phone-notice');
+    if (notice.textContent !== text) notice.textContent = text;
+    notice.hidden = false;
     noticeTime = seconds;
   }
   function clearNotice() {
@@ -222,12 +357,14 @@ export function createPhoneMode(renderer, onClose) {
 
   function choose() {
     setPhase('setup');
+    stopAR();
     stopCamera();
     stopGyro();
     clearRound();
   }
 
   function close() {
+    if (arBusy || arSession) return;
     setPhase('closed');
     stopCamera();
     stopGyro();
@@ -255,15 +392,19 @@ export function createPhoneMode(renderer, onClose) {
   function spawn({ type, alpha }) {
     const step = spawnIndex++;
     const angle = angles[step % angles.length] * (step < 3 ? 0.85 : 1.15);
-    const distance = (alpha ? 10.3 : 7.1) + (step % 3) * 1.18;
-    const zombie = createZombie(actors, type, Math.sin(angle) * distance, -Math.cos(angle) * distance);
-    zombie.group.rotation.y = -angle;
+    const distance = arReady ? (alpha ? 2.1 : 0.7) + (step % 3) * 0.42 : (alpha ? 10.3 : 7.1) + (step % 3) * 1.18;
+    const heading = angle + (arReady ? spawnYaw : 0);
+    const x = (arReady ? spawnCenter.x : 0) + Math.sin(heading) * distance;
+    const z = (arReady ? spawnCenter.z : 0) - Math.cos(heading) * distance;
+    const zombie = createZombie(actors, type, x, z);
+    zombie.group.rotation.y = arReady ? Math.atan2(camera.position.x - x, camera.position.z - z) : -angle;
     zombie.hp = alpha ? 8 : type === 'tank' ? 5 : type === 'fast' ? 1 : 2;
     zombie.maxHP = zombie.hp;
     zombie.alpha = alpha;
     if (alpha) zombie.group.scale.multiplyScalar(1.10);
     const shadow = new T.Mesh(floorShadow, shadowMaterial);
     shadow.rotation.x = -Math.PI / 2;
+    shadow.position.set(x, 0.021, z);
     shadow.scale.setScalar(alpha ? 1.5 : 1);
     actors.add(shadow);
     zombie.shadow = shadow;
@@ -272,13 +413,14 @@ export function createPhoneMode(renderer, onClose) {
 
   function shoot(x = 0, y = 0) {
     if (phase !== 'play' || video.state.pending || preparingCamera) return;
+    if (arSession && (!arReady || !placed || !tracking)) return;
     if (!phoneFire(round)) {
       if (!round.ammo) reload();
       return;
     }
     kick = 0.13;
     sounds.pistol.play();
-    poseCamera();
+    if (!arSession) poseCamera();
     ray.far = 25;
     ray.setFromCamera(gyro && motionAim.ready ? motionCursor : aim.set(x, y), camera);
     actors.updateMatrixWorld(true);
@@ -306,6 +448,8 @@ export function createPhoneMode(renderer, onClose) {
   }
 
   function moveZombies(dt) {
+    const playerX = arReady ? camera.position.x : 0;
+    const playerZ = arReady ? camera.position.z : 0;
     for (const z of zombies) {
       const p = z.group.position;
       if (z.dead) {
@@ -313,21 +457,24 @@ export function createPhoneMode(renderer, onClose) {
         z.shadow.visible = false;
         continue;
       }
-      const distance = Math.hypot(p.x, p.z);
+      const dx = playerX - p.x, dz = playerZ - p.z;
+      const distance = Math.hypot(dx, dz);
       const speed = z.alpha ? 0.93 : z.type === 'fast' ? 1.65 : z.type === 'tank' ? 0.96 : 1.1;
       let pace = 0;
-      z.group.rotation.y = Math.atan2(-p.x, -p.z);
+      if (distance > 0.001) z.group.rotation.y = Math.atan2(dx, dz);
       z.attack = Math.max(0, z.attack - dt);
       if (z.windup > 0) {
         z.windup = Math.max(0, z.windup - dt);
-        if (!z.windup) {
+        if (!z.windup && (!arReady || distance <= 1.72)) {
           hurt = 0.46;
           round.health = Math.max(0, round.health - (z.alpha ? 22 : z.type === 'tank' ? 16 : 9));
           if (!sounds.damage.playing()) sounds.damage.play();
         }
       } else if (distance > 1.57) {
-        p.multiplyScalar(1 - Math.min(distance - 1.56, speed * dt) / distance);
-        pace = speed;
+        const travel = Math.min(distance - 1.56, speed * dt);
+        p.x += dx * travel / distance;
+        p.z += dz * travel / distance;
+        pace = travel / dt;
       } else if (!z.attack) {
         z.attack = z.alpha ? 1.55 : 1.25;
         z.windup = z.type === 'fast' ? 0.26 : 0.43;
@@ -360,13 +507,15 @@ export function createPhoneMode(renderer, onClose) {
     aimUI.classList.toggle('hit', hitsFlash > 0);
     $('phone-hurt').style.opacity = String(hurt * 1.4);
 
-    let nearest = null;
+    let nearest = null, nearestDistance = Infinity;
     for (const z of zombies) {
-      if (!z.dead && (!nearest || z.group.position.lengthSq() < nearest.group.position.lengthSq())) nearest = z;
+      const p = z.group.position;
+      const distance = Math.hypot(p.x - camera.position.x, p.z - camera.position.z);
+      if (!z.dead && distance < nearestDistance) { nearest = z; nearestDistance = distance; }
     }
     $('phone-threat').hidden = true;
     if (nearest) {
-      projected.copy(nearest.group.position).y = 1.25;
+      projected.copy(nearest.group.position).y = actors.position.y + 1.25;
       direction.subVectors(projected, camera.position).normalize();
       camera.getWorldDirection(right);
       const front = direction.dot(right) > 0;
@@ -385,9 +534,9 @@ export function createPhoneMode(renderer, onClose) {
     if (phase !== 'play') return;
     setPhase('pause');
     $('phone-options-title').textContent = 'Пауза';
-    $('phone-options-copy').textContent = 'Прицеливайтесь пальцем или включите датчики телефона.';
+    $('phone-options-copy').textContent = arSession ? 'Продолжите на выбранном участке пола или выберите другую операцию.' : 'Прицеливайтесь пальцем или включите датчики телефона.';
     $('phone-continue').textContent = 'Продолжить';
-    $('phone-camera-toggle').hidden = $('phone-gyro').hidden = $('phone-recenter').hidden = false;
+    $('phone-camera-toggle').hidden = $('phone-gyro').hidden = $('phone-recenter').hidden = Boolean(arSession);
     $('phone-options-status').textContent = video.state.message;
   }
 
@@ -395,6 +544,7 @@ export function createPhoneMode(renderer, onClose) {
     const success = round.result === 'victory';
     const accuracy = round.shots ? Math.round(round.hits * 100 / round.shots) : 0;
     setPhase('result');
+    stopAR();
     stopCamera();
     stopGyro();
     $('phone-options-title').textContent = success ? 'Операция завершена' : 'Позиция потеряна';
@@ -405,17 +555,18 @@ export function createPhoneMode(renderer, onClose) {
   }
 
   function setBackdrop() {
-    const cameraOn = video.state.active;
+    const cameraOn = video.state.active || Boolean(arSession);
     fb.visible = !cameraOn;
     scene.background = cameraOn ? null : background;
     scene.fog = cameraOn ? null : fog;
   }
 
-  function render(dt) {
-    if (phase === 'setup') return false;
+  function render(dt, xrFrame) {
+    if (arReady) updateAR(xrFrame);
     setBackdrop();
-    if (phase === 'play' && !video.state.pending && !preparingCamera) {
-      poseCamera();
+    viewmodel.visible = !arSession || (arReady && placed && tracking);
+    if (phase === 'play' && !video.state.pending && !preparingCamera && (!arSession || (arReady && placed && tracking))) {
+      if (!arSession) poseCamera();
       moveZombies(dt);
       const enemies = zombies.filter(z => !z.dead).length;
       const due = advancePhoneRound(round, dt, enemies);
@@ -437,7 +588,7 @@ export function createPhoneMode(renderer, onClose) {
         drawHUD(enemies + due.length);
       }
     }
-    if (phase === 'closed' || phase === 'result') return false;
+    if (['closed', 'setup', 'result'].includes(phase) && !arSession) return false;
     renderer.render(scene, camera);
     return true;
   }
@@ -448,6 +599,7 @@ export function createPhoneMode(renderer, onClose) {
     for (const other of modes) other.setAttribute('aria-pressed', String(other === button));
   });
   document.querySelectorAll('[data-phone-close]').forEach(button => { button.onclick = close; });
+  arButton.onclick = () => void startAR();
   $('phone-start-camera').onclick = () => begin(true);
   $('phone-start-range').onclick = () => begin();
   $('phone-pause').onclick = openPause;
@@ -477,7 +629,7 @@ export function createPhoneMode(renderer, onClose) {
   fireButton.onclick = e => { if (e.detail === 0) shoot(); };
 
   hitArea.onpointerdown = e => {
-    if (phase !== 'play' || drag || e.button !== 0 || (gyro && motionAim.ready)) return;
+    if (phase !== 'play' || arSession || drag || e.button !== 0 || (gyro && motionAim.ready)) return;
     hitArea.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, fromX: e.clientX, fromY: e.clientY, x: e.clientX, y: e.clientY, moved: false };
   };

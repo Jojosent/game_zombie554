@@ -637,9 +637,9 @@ addEventListener('resize', () => {
 });
 
 let menuTime = 0;
-function frame() {
+function frame(_time, xrFrame) {
   const dt = Math.max(0.001, Math.min(clock.getDelta(), 0.04));
-  if (phase === 'phone' && phoneMode?.render(dt)) return;
+  if (phase === 'phone' && phoneMode?.render(dt, xrFrame)) return;
   if (phase === 'menu') {
     menuTime += dt;
     rig.position.set(0, 0, 7.8);
