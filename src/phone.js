@@ -4,16 +4,13 @@ import { makeLoadout, poseWeapon } from './armory.js';
 import { createShotEffects, fireStyles } from './shot-effects.js';
 import { sounds } from './sound.js';
 import { createPhoneCamera } from './phone-camera.js';
+import { createMotionAim } from './phone-aim.js';
 import { phoneModes, newPhoneRound, advancePhoneRound, phoneFire, phoneReload, phoneHeal, countdownSeconds } from './phone-rules.js';
 import './phone.css';
 
 const $ = id => document.getElementById(id);
 const angles = [0, -0.30, 0.29, -0.59, 0.62, 0.20, -0.21, 0.77, -0.78];
-const deg = T.MathUtils.degToRad;
-const xAxis = new T.Vector3(1, 0, 0);
-const zAxis = new T.Vector3(0, 0, 1);
 const direction = new T.Vector3(), projected = new T.Vector3(), right = new T.Vector3();
-const spin = new T.Quaternion().setFromAxisAngle(xAxis, -Math.PI / 2);
 const background = new T.Color(0x0a1723);
 
 function rangeBackdrop(scene) {
@@ -68,16 +65,16 @@ export function createPhoneMode(renderer, onClose) {
   for (const id of ['shotgun', 'rifle']) loadout[id].model.visible = false;
   const pistol = loadout.pistol;
   viewmodel.scale.setScalar(0.66);
-  const aim = new T.Vector2(), ray = new T.Raycaster();
+  const aim = new T.Vector2(), motionCursor = new T.Vector2(), ray = new T.Raycaster();
   const muzzle = new T.Vector3();
   const floorShadow = new T.CircleGeometry(0.52, 24);
   const shadowMaterial = new T.MeshBasicMaterial({ color: 0x101316, transparent: true, opacity: 0.23, depthWrite: false });
-  const deviceEuler = new T.Euler(0, 0, 0, 'YXZ');
   const viewEuler = new T.Euler(0, 0, 0, 'YXZ');
-  const devicePose = new T.Quaternion(), zeroPose = new T.Quaternion(), relative = new T.Quaternion(), roll = new T.Quaternion();
+  const motionAim = createMotionAim(), motionView = new T.Quaternion();
   let mode = 'patrol', phase = 'closed', round, heroHP = 100, zombies = [];
   let yaw = 0, pitch = 0, hitsFlash = 0, kick = 0, hurt = 0, noticeTime = 0, spawnIndex = 0;
-  let drag = null, holding = false, hasZero = false, gyro = false, gyroRequested = 0, lastScreen = null, sensorTimeout;
+  let drag = null, holding = false, gyro = false, gyroRequested = 0, sensorTimeout;
+  let cameraRequest = 0, preparingCamera = false;
 
   function resize() {
     const ar = innerWidth / Math.max(1, innerHeight);
@@ -123,67 +120,90 @@ export function createPhoneMode(renderer, onClose) {
   }
 
   function sensor(event) {
-    if (!gyro || ![event.alpha, event.beta, event.gamma].every(Number.isFinite)) return;
+    const firstSample = !motionAim.ready;
+    if (!gyro || !motionAim.sample(event, screenAngle())) return;
     clearTimeout(sensorTimeout);
-    const currentScreen = screenAngle();
-    deviceEuler.set(deg(event.beta), deg(event.alpha), -deg(event.gamma), 'YXZ');
-    devicePose.setFromEuler(deviceEuler).multiply(spin).multiply(roll.setFromAxisAngle(zAxis, -deg(currentScreen)));
-    if (!hasZero || currentScreen !== lastScreen) {
-      zeroPose.copy(devicePose).invert();
-      hasZero = true;
-      lastScreen = currentScreen;
-      $('phone-options-status').textContent = 'Датчики активны. Можно поворачивать телефон.';
+    if (firstSample) {
+      drag = null;
+      setMotionStatus('Движение активно', 'Поворачивайте и наклоняйте телефон, чтобы навести прицел.');
     }
-    relative.copy(zeroPose).multiply(devicePose);
+  }
+
+  function setMotionStatus(label, details = '') {
+    $('phone-aim-status').textContent = label;
+    $('phone-options-status').textContent = details;
   }
 
   function stopGyro() {
     gyroRequested++;
     clearTimeout(sensorTimeout);
     removeEventListener('deviceorientation', sensor);
-    gyro = hasZero = false;
-    relative.identity();
+    gyro = false;
+    motionAim.reset();
     $('phone-gyro').setAttribute('aria-pressed', 'false');
+    setMotionStatus('Прицел пальцем');
   }
 
-  async function toggleGyro() {
-    if (gyro) {
-      stopGyro();
-      $('phone-options-status').textContent = 'Наведение пальцем.';
-      return;
-    }
+  async function enableGyro() {
+    if (gyro) return;
     const api = window.DeviceOrientationEvent;
     const request = ++gyroRequested;
+    setMotionStatus('Доступ к датчикам…');
     try {
       if (!api || (typeof api.requestPermission === 'function' && await api.requestPermission() !== 'granted')) throw new Error();
       if (request !== gyroRequested || !['play', 'pause'].includes(phase)) return;
       gyro = true;
-      hasZero = false;
+      motionAim.reset();
       $('phone-gyro').setAttribute('aria-pressed', 'true');
-      $('phone-options-status').textContent = 'Подержите телефон прямо для калибровки.';
+      setMotionStatus('Калибровка…', 'Подержите телефон прямо для калибровки.');
       addEventListener('deviceorientation', sensor);
       sensorTimeout = setTimeout(() => {
-        if (!hasZero) {
+        if (!motionAim.ready) {
           stopGyro();
-          $('phone-options-status').textContent = 'Датчики не передают данные. Наводитесь пальцем.';
-          if (phase === 'play') showNotice('Наводитесь пальцем');
+          setMotionStatus('Прицел пальцем', 'Датчики не передают данные. Наводитесь пальцем.');
         }
-      }, 2400);
+      }, 4500);
     } catch {
-      if (request === gyroRequested) $('phone-options-status').textContent = 'Датчики недоступны. Наводитесь пальцем.';
+      if (request === gyroRequested) setMotionStatus('Прицел пальцем', 'Датчики недоступны. Проверьте разрешение в браузере.');
     }
+  }
+
+  async function startCameraAndMotion() {
+    const request = ++cameraRequest;
+    preparingCamera = true;
+    $('phone-camera-toggle').textContent = 'Отменить подключение';
+    if (phase === 'play' && !gyro) showNotice('Разрешите доступ к датчикам движения', Infinity);
+    await enableGyro();
+    if (request !== cameraRequest) return;
+    preparingCamera = false;
+    await video.start();
+    if (request !== cameraRequest) return;
+    if (video.state.active && document.hidden) { stopCamera(); return; }
+    if (video.state.active && gyro) resetAim();
+  }
+
+  function stopCamera() {
+    cameraRequest++;
+    if (preparingCamera && !gyro) stopGyro();
+    preparingCamera = false;
+    video.stop();
   }
 
   function resetAim() {
     yaw = pitch = 0;
-    relative.identity();
-    hasZero = false;
+    motionAim.recenter();
     poseCamera();
   }
 
   function poseCamera() {
     camera.quaternion.setFromEuler(viewEuler.set(pitch, yaw, 0, 'YXZ'));
-    if (gyro && hasZero) camera.quaternion.multiply(relative);
+    motionCursor.set(0, 0);
+    if (gyro && motionAim.ready) {
+      motionAim.map(camera, motionView, motionCursor);
+      camera.quaternion.multiply(motionView);
+    }
+    aimUI.style.left = `${50 + motionCursor.x * 50}%`;
+    aimUI.style.top = `${50 - motionCursor.y * 50}%`;
     camera.updateMatrixWorld(true);
   }
 
@@ -202,14 +222,14 @@ export function createPhoneMode(renderer, onClose) {
 
   function choose() {
     setPhase('setup');
-    video.stop();
+    stopCamera();
     stopGyro();
     clearRound();
   }
 
   function close() {
     setPhase('closed');
-    video.stop();
+    stopCamera();
     stopGyro();
     clearRound();
     onClose();
@@ -228,7 +248,7 @@ export function createPhoneMode(renderer, onClose) {
     setPhase('play');
     setBackdrop();
     drawHUD(0);
-    if (withCamera) void video.start();
+    if (withCamera) void startCameraAndMotion();
     else showNotice('Коснитесь зомби или нажмите «Огонь»', 3);
   }
 
@@ -251,7 +271,7 @@ export function createPhoneMode(renderer, onClose) {
   }
 
   function shoot(x = 0, y = 0) {
-    if (phase !== 'play' || video.state.pending) return;
+    if (phase !== 'play' || video.state.pending || preparingCamera) return;
     if (!phoneFire(round)) {
       if (!round.ammo) reload();
       return;
@@ -260,7 +280,7 @@ export function createPhoneMode(renderer, onClose) {
     sounds.pistol.play();
     poseCamera();
     ray.far = 25;
-    ray.setFromCamera(aim.set(x, y), camera);
+    ray.setFromCamera(gyro && motionAim.ready ? motionCursor : aim.set(x, y), camera);
     actors.updateMatrixWorld(true);
     const hit = ray.intersectObjects(zombies.filter(z => !z.dead).map(z => z.group), true)[0];
     pistol.muzzle.getWorldPosition(muzzle);
@@ -375,7 +395,7 @@ export function createPhoneMode(renderer, onClose) {
     const success = round.result === 'victory';
     const accuracy = round.shots ? Math.round(round.hits * 100 / round.shots) : 0;
     setPhase('result');
-    video.stop();
+    stopCamera();
     stopGyro();
     $('phone-options-title').textContent = success ? 'Операция завершена' : 'Позиция потеряна';
     $('phone-options-copy').textContent = `${round.kills} поражено · ${accuracy}% точность · ${Math.floor(round.elapsed)} сек`;
@@ -394,7 +414,7 @@ export function createPhoneMode(renderer, onClose) {
   function render(dt) {
     if (phase === 'setup') return false;
     setBackdrop();
-    if (phase === 'play' && !video.state.pending) {
+    if (phase === 'play' && !video.state.pending && !preparingCamera) {
       poseCamera();
       moveZombies(dt);
       const enemies = zombies.filter(z => !z.dead).length;
@@ -436,10 +456,10 @@ export function createPhoneMode(renderer, onClose) {
     else setPhase('play');
   };
   $('phone-camera-toggle').onclick = () => {
-    if (video.state.pending || video.state.active) video.stop();
-    else void video.start();
+    if (preparingCamera || video.state.pending || video.state.active) stopCamera();
+    else void startCameraAndMotion();
   };
-  $('phone-gyro').onclick = toggleGyro;
+  $('phone-gyro').onclick = () => { if (gyro) stopGyro(); else void enableGyro(); };
   $('phone-recenter').onclick = () => { resetAim(); $('phone-options-status').textContent = 'Прицел сброшен.'; };
   $('phone-select').onclick = choose;
   $('phone-reload').onclick = reload;
@@ -457,7 +477,7 @@ export function createPhoneMode(renderer, onClose) {
   fireButton.onclick = e => { if (e.detail === 0) shoot(); };
 
   hitArea.onpointerdown = e => {
-    if (phase !== 'play' || drag || e.button !== 0) return;
+    if (phase !== 'play' || drag || e.button !== 0 || (gyro && motionAim.ready)) return;
     hitArea.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, fromX: e.clientX, fromY: e.clientY, x: e.clientX, y: e.clientY, moved: false };
   };
@@ -490,13 +510,13 @@ export function createPhoneMode(renderer, onClose) {
   });
   function onHide() {
     if (phase === 'closed') return;
-    const cancelOnHide = video.state.active || video.state.pending;
+    const cancelOnHide = video.state.active;
     openPause();
     if (cancelOnHide) video.stop('Камера выключена при уходе со страницы.');
     holding = false;
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) onHide(); });
-  addEventListener('pagehide', onHide);
+  addEventListener('pagehide', () => { onHide(); stopCamera(); stopGyro(); });
   return {
     open(maxHealth) { heroHP = maxHealth; resize(); choose(); },
     resize, render,
