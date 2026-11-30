@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b131b" />
+    <link rel="icon" href="data:," />
+    <title>Zombie Survival VR — AIU</title>
+    <script type="module" crossorigin src="/assets/index-D32mtnmu.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-B9hJ5ZoD.css">
+  </head>
+  <body data-phase="menu">
+    <div id="viewport"></div>
+    <main id="menu" class="menu">
+      <section class="setup" aria-label="Настройка игры">
+        <header class="site-id"><span class="seal">AIU</span><span>ASTANA INTERNATIONAL<br />UNIVERSITY</span></header>
+        <h1>ZOMBIE<br /><em>SURVIVAL</em> <span>VR</span></h1>
+        <p class="lede">Кампус закрыт. Выход ещё есть.</p>
+
+        <section class="choices" aria-labelledby="mode-heading">
+          <h2 id="mode-heading">Режим игры</h2>
+          <div class="mode-grid">
+            <button type="button" data-mode="survival" aria-pressed="true"><span class="choice-symbol">◈</span><span><b>Выживание</b><small>Четыре волны</small></span></button>
+            <button type="button" data-mode="mission" aria-pressed="false"><span class="choice-symbol">◎</span><span><b>Миссии</b><small>Операция «Ночная смена»</small></span></button>
+          </div>
+        </section>
+        <section class="choices" aria-labelledby="hero-heading">
+          <h2 id="hero-heading">Выберите героя</h2>
+          <div class="hero-grid">
+            <button type="button" data-hero="jomart" aria-pressed="true"><span class="hero-letter">J</span><b>Jomart</b><small>Быстрый · 75 HP</small><small>Дальняя стрельба</small></button>
+            <button type="button" data-hero="madi" aria-pressed="false"><span class="hero-letter">M</span><b>Madi</b><small>Сбалансированный · 100 HP</small><small>Средняя дальность</small></button>
+            <button type="button" data-hero="alnur" aria-pressed="false"><span class="hero-letter">A</span><b>Alnur</b><small>Тяжёлый · 150 HP</small><small>Ближняя стрельба</small></button>
+          </div>
+        </section>
+        <div class="start-row">
+          <button type="button" id="start-button" class="primary" disabled>Начать игру <span aria-hidden="true">↗</span></button>
+          <button type="button" id="vr-button" class="outlined" disabled title="Требуется совместимая гарнитура WebXR">Войти в VR</button>
+        </div>
+        <p class="controls">WASD · движение <span>•</span> E · взаимодействие <span>•</span> F · фонарь</p>
+        <p id="menu-status" role="status">Загрузка кампуса…</p>
+      </section>
+      <div class="location" aria-hidden="true"><span class="location-dot"></span><div><strong>ГЛАВНЫЙ КОРПУС AIU</strong><small>АСТАНА, КАЗАХСТАН</small></div></div>
+    </main>
+
+    <div id="hud" hidden>
+      <div id="damage"></div>
+      <header class="mission-panel"><span id="mode-value" class="micro"></span><strong id="objective-value"></strong><div id="waypoint" hidden><span id="waypoint-arrow">↑</span> <span id="waypoint-distance"></span></div></header>
+      <div class="telemetry"><span>ВРЕМЯ <strong id="time-value"></strong></span><span>ПОВЕРЖЕНО <strong id="kills-value"></strong></span></div>
+      <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="interaction-prompt" hidden><kbd>E</kbd> <span id="interaction-label"></span></div>
+      <div id="toast" role="status"></div>
+      <div class="vitals"><span class="micro" id="hero-value"></span><strong id="health-value"></strong><div class="meter"><i id="health-fill"></i></div><span id="flashlight-indicator" class="micro"></span></div>
+      <div class="armory">
+        <div class="weapon-readout"><div><span id="weapon-value" class="micro"></span><div class="ammo"><strong id="ammo-value"></strong><span> / <span id="reserve-value"></span></span></div></div><svg id="weapon-icon" viewBox="0 0 100 32" width="100" height="32" aria-hidden="true"><path /></svg></div>
+        <div class="slots"><span data-weapon="pistol"><kbd>1</kbd> Пистолет</span><span data-weapon="shotgun"><kbd>2</kbd> Дробовик</span><span data-weapon="rifle"><kbd>3</kbd> Винтовка</span></div>
+      </div>
+    </div>
+
+    <div id="pause" class="modal" hidden><section class="dialog">
+      <p class="micro">AIU · ГЛАВНЫЙ КОРПУС</p><h2>Пауза</h2>
+      <p>WASD · движение<br />Мышь или стрелки · прицел<br />ЛКМ или Enter · стрельба<br />E · взаимодействие &nbsp; F · фонарь<br />R · перезарядка &nbsp; 1–3 · оружие<br />Shift · бег &nbsp; Пробел · прыжок</p>
+      <button type="button" id="resume-button" class="primary">Продолжить</button>
+      <button type="button" class="outlined" data-menu>Главное меню</button>
+    </section></div>
+    <div id="result" class="modal" hidden><section class="dialog">
+      <p class="micro">AIU · ИТОГИ ОПЕРАЦИИ</p><h2 id="result-heading"></h2>
+      <p id="result-copy"></p>
+      <button type="button" id="restart-button" class="primary">Играть снова</button>
+      <button type="button" class="outlined" data-menu>Главное меню</button>
+    </section></div>
+  </body>
+</html>
