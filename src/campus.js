@@ -115,8 +115,8 @@ export function buildCampus(scene) {
   }
   // Suspended directory leaves the main passage open underneath.
   box(root, dark, 0, 3.57, -5, 8.5, 1.72, 0.22);
-  sign(root, ['AIU', 'ASTANA INTERNATIONAL UNIVERSITY'], 0, 3.57, -4.87, 8.25, 1.57);
-  sign(root, ['AIU', 'ASTANA INTERNATIONAL UNIVERSITY'], 0, 3.57, -5.13, 8.25, 1.57, '#77ffee', Math.PI);
+  sign(root, ['ГЛАВНЫЙ ХОЛЛ', 'БИБЛИОТЕКА  ·  ЛАБОРАТОРИЯ'], 0, 3.57, -4.87, 8.25, 1.57);
+  sign(root, ['ГЛАВНЫЙ ХОЛЛ', 'БИБЛИОТЕКА  ·  ЛАБОРАТОРИЯ'], 0, 3.57, -5.13, 8.25, 1.57, '#77ffee', Math.PI);
   sign(root, ['БИБЛИОТЕКА'], -7.54, 3.23, -1.8, 3.9, 0.48, '#ffb96d', Math.PI / 2);
   sign(root, ['ЛАБОРАТОРИЯ'], 7.54, 3.23, -1.8, 3.9, 0.48, '#77ffee', -Math.PI / 2);
   sign(root, ['ЭВАКУАЦИЯ'], 0, 3.30, -30.62, 6.8, 0.78);

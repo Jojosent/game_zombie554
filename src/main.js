@@ -30,7 +30,7 @@ renderer.toneMapping = T.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.04;
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
-renderer.domElement.setAttribute('aria-label', 'Трёхмерный кампус AIU');
+renderer.domElement.setAttribute('aria-label', 'Игровая 3D-сцена');
 $('viewport').append(renderer.domElement);
 
 const campus = buildCampus(scene);
